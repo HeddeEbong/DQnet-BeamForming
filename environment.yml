@@ -1,0 +1,29 @@
+name: beam_mgt_drl
+channels:
+  - pytorch
+  - nvidia
+  - conda-forge
+  - defaults
+
+dependencies:
+  - python=3.10
+  - pip
+
+  # Scientific stack (conda-managed for fast binary installs)
+  - numpy>=1.26
+  - scipy>=1.12
+  - matplotlib>=3.8
+  - pandas>=2.2
+
+  - pip:
+    # PyTorch — CPU+CUDA wheels from pytorch.org
+    - torch>=2.1.0
+    - torchvision>=0.16.0
+    - torchaudio>=2.1.0
+
+    # Gymnasium (modern OpenAI Gym successor)
+    - gymnasium>=0.29.1
+
+    # Logging / utilities
+    - tensorboard>=2.16.0
+    - tqdm>=4.66.0

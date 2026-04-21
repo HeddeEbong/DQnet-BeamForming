@@ -1,0 +1,23 @@
+# DQnet BeamForming — Python dependencies
+# Install via:  pip install -r requirements.txt
+# Or use environment.yml for the full conda environment.
+
+# ── Deep learning ─────────────────────────────────────────────────────────────
+torch>=2.1.0                  # Double DQN, GPU-accelerated training
+# torchvision and torchaudio are optional; install separately if needed:
+# pip install torchvision torchaudio
+
+# ── Scientific computing ──────────────────────────────────────────────────────
+numpy>=1.26.0                 # Array operations, channel math
+scipy>=1.12.0                 # Signal processing helpers (optional)
+
+# ── Reinforcement learning environment ────────────────────────────────────────
+gymnasium>=0.29.1             # Gym-compatible Env base class (successor to OpenAI Gym)
+
+# ── Visualisation ─────────────────────────────────────────────────────────────
+matplotlib>=3.8.0             # Training curves, beam patterns, trajectory plots
+
+# ── Utilities ─────────────────────────────────────────────────────────────────
+pandas>=2.2.0                 # Optional: tabular logging, result analysis
+tensorboard>=2.16.0           # Optional: TensorBoard training dashboard
+tqdm>=4.66.0                  # Optional: progress bars

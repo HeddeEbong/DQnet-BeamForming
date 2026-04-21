@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "Bash(python -c ' *)",
+      "Read(//c/Users/Hedde/.claude/projects/c--dev-projects-DQnet-BeamForming/**)"
+    ]
+  }
+}
