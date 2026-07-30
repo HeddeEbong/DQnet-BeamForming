@@ -1,0 +1,44 @@
+# Thesis (kept out of version control — large binaries, LaTeX build artifacts)
+Thesis/
+
+# Research materials & personal files (papers, proposals, grades, notes)
+Research/
+todo.md
+.claude/settings.local.json
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Conda
+*.conda
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Training artifacts
+checkpoints/
+logs/
+runs/
+*.pt
+*.pth
+*.ckpt
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Environment / secrets
+.env
