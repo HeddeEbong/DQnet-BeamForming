@@ -82,3 +82,35 @@ class QNetwork(nn.Module):
             Q-values of shape (batch, action_size).
         """
         return self.net(state)
+
+
+class RecurrentQNetwork(nn.Module):
+    """
+    Recurrent Q-network over a short observation history (DRQN-style).
+
+    Input  : flattened window of H per-slot feature vectors, shape (B, H·F).
+    Encoder: single-layer GRU(F → hidden_rnn) over the H slots (oldest first);
+             the final hidden state summarises the recent SNR / action history.
+    Head   : MLP(hidden_rnn → hidden_sizes → action_size).
+
+    Feeding a fixed window (rather than carrying hidden state across replay
+    samples) keeps standard uniform experience replay valid.
+    """
+
+    def __init__(self, feat_size: int, history: int, action_size: int = 3,
+                 hidden_rnn: int = 64, hidden_sizes: list[int] | None = None) -> None:
+        super().__init__()
+        self.F, self.H = feat_size, history
+        self.gru = nn.GRU(feat_size, hidden_rnn, batch_first=True)
+        layers: list[nn.Module] = []
+        in_dim = hidden_rnn
+        for h in (hidden_sizes or [128]):
+            layers += [nn.Linear(in_dim, h), nn.ReLU()]
+            in_dim = h
+        layers.append(nn.Linear(in_dim, action_size))
+        self.head = nn.Sequential(*layers)
+
+    def forward(self, state: torch.Tensor) -> torch.Tensor:
+        x = state.view(state.shape[0], self.H, self.F)
+        _, h = self.gru(x)
+        return self.head(h[-1])

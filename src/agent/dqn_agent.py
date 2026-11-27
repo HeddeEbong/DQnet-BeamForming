@@ -77,6 +77,7 @@ class DoubleDQNAgent:
         eps_decay_steps: int   = 300_000,
         seed           : int   = 42,
         device         : str | None = None,
+        network_factory = None,
     ) -> None:
         self.action_size     = action_size
         self.gamma           = gamma
@@ -97,8 +98,9 @@ class DoubleDQNAgent:
 
         # ── Networks ──────────────────────────────────────────────────────────
         _hidden = hidden_sizes or [128, 128]
-        self.q_net     = QNetwork(state_size, action_size, _hidden).to(self.device)
-        self.target_net = QNetwork(state_size, action_size, _hidden).to(self.device)
+        make = network_factory or (lambda: QNetwork(state_size, action_size, _hidden))
+        self.q_net      = make().to(self.device)
+        self.target_net = make().to(self.device)
         self.target_net.load_state_dict(self.q_net.state_dict())
         self.target_net.eval()
 
