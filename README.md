@@ -13,22 +13,41 @@ wastes time/energy. This project trains an agent to pick cheaper actions
 (`Keep` / `Predict`) most of the time and fall back to `Search` only when
 needed.
 
-| Action | Name    | Description                                  | Cost       |
-| ------ | ------- | --------------------------------------------- | ---------- |
-| 0      | Keep    | Stay on current beam                           | Free       |
-| 1      | Predict | Predict best beam from UE velocity/direction    | Low        |
-| 2      | Search  | Exhaustive beam search over the full codebook   | High       |
+| Action | Name    | Description                                                   | Overhead |
+| ------ | ------- | ------------------------------------------------------------- | -------- |
+| 0      | Keep    | Stay on the current beam                                       | 0        |
+| 1      | Predict | Point the beam at a noisy, one-slot-old GNSS position report   | 0.05     |
+| 2      | Search  | Exhaustive beam search over the 32-beam DFT codebook           | 1        |
+
+## Simulator (v2)
+
+* 28 GHz, 32-element ULA at the BS, 400 MHz bandwidth, 20 ms decision slot
+* 3GPP TR 38.901 UMi Street Canyon path loss, LOS probability and shadowing
+* Spatially consistent channel: direct path + 4 fixed single-bounce scatterer
+  clusters, Doppler-consistent phases
+* Markov LOS blockage whose rate grows with UE speed
+* Gauss-Markov mobility: quasi-static, pedestrian, cyclist and vehicular users
+* Reward `r = 0.7 * SE_norm - beta * overhead`; 6-feature state
+
+Version 1 of the simulator (used in early drafts) had path-loss, reward,
+channel-memory and exploration bugs; v2 replaces it.
 
 ## Project structure
 
 ```
-config.py           # Centralized hyperparameters (channel, mobility, DQN, MDP)
-main.py              # Training / evaluation entry point
+config.py            # all constants (channel, mobility, MDP, agent, energy model)
 src/
-  env/               # mmWave channel model, Gauss-Markov mobility, BeamManagementEnv
-  agent/             # Double DQN agent, Q-network, replay buffer
-  utils/             # DFT codebook, SINR/metrics, plotting
-GUIDE.md             # Beginner-friendly walkthrough of the concepts and code
+  env/               # MmWaveChannel, GaussMarkovMobility, BeamManagementEnv (Gymnasium)
+  agent/             # Double DQN agent, MLP and GRU Q-networks, replay buffer
+  utils/             # DFT codebook, SNR/SE metrics, reward, plotting
+  baselines.py       # rule-based policies + run_policy() evaluator
+experiments/
+  run_paper.py       # train DDQN agents (MLP / GRU, 10 seeds x 4 scenarios)
+  select_agents.py   # validation-based agent selection
+  make_figures.py    # development figures
+  final_eval.py      # final evaluation: tune on validation, test once
+  final_analysis.py  # paired t-tests with Holm-Bonferroni correction
+  final_tables.py    # LaTeX table formatting
 ```
 
 ## Setup
@@ -47,14 +66,12 @@ pip install -r requirements.txt
 ## Usage
 
 ```bash
-python main.py                          # train with default config
-python main.py --episodes 1000          # override episode count
-python main.py --eval-only --ckpt checkpoints/ep0600.pt   # evaluate a checkpoint
+python -m experiments.run_paper train      # MLP agents (+ reward-weight sweep)
+python -m experiments.run_paper gru        # GRU agents
+python -m experiments.final_eval           # tune baselines, evaluate everything once
+python -m experiments.final_analysis       # statistics and summary
 ```
 
-Training logs to `runs/` (TensorBoard + plots) and saves checkpoints to
-`checkpoints/`. An EBS-only baseline is evaluated first to establish the
-upper-bound SINR / lower-bound efficiency reference.
-
-See [GUIDE.md](GUIDE.md) for a from-scratch explanation of the channel model,
-DRL formulation, and reward function.
+Set `NPROC` to control the number of parallel processes. Results are written
+to `results/` (not tracked). `main.py` and `GUIDE.md` describe the original
+v1 pipeline and are kept for reference.
