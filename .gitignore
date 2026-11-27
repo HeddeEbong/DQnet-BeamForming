@@ -42,3 +42,19 @@ runs/
 
 # Environment / secrets
 .env
+
+# Private: unpublished manuscript, notes and experiment results (code only is public)
+Paper/
+Notes/
+results/
+
+# LaTeX build artifacts
+*.aux
+*.bbl
+*.blg
+*.log
+*.out
+*.toc
+*.lof
+*.lot
+~$*
