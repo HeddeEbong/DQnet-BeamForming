@@ -49,7 +49,6 @@ def plot_training_curves(
     if save_path:
         Path(save_path).parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(save_path, dpi=150)
-    plt.show()
     plt.close(fig)
 
 
@@ -73,7 +72,6 @@ def plot_action_distribution(
     if save_path:
         Path(save_path).parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(save_path, dpi=150)
-    plt.show()
     plt.close(fig)
 
 
@@ -117,7 +115,6 @@ def plot_beam_pattern(
     if save_path:
         Path(save_path).parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(save_path, dpi=150)
-    plt.show()
     plt.close(fig)
 
 
@@ -153,7 +150,6 @@ def plot_ue_trajectory(
     if save_path:
         Path(save_path).parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(save_path, dpi=150)
-    plt.show()
     plt.close(fig)
 
 
@@ -175,5 +171,4 @@ def plot_sinr_history(
     if save_path:
         Path(save_path).parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(save_path, dpi=150)
-    plt.show()
     plt.close(fig)

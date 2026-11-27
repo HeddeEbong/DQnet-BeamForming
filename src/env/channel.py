@@ -1,182 +1,171 @@
 """
-mmWave clustered geometric channel model — 3GPP TR 38.901, NLOS UMi @ 28 GHz.
+Spatially consistent mmWave channel for a single BS–UE link at 28 GHz (v2).
 
 Model summary
 ─────────────
-The channel vector h ∈ ℂᴺ is the superposition of C clusters, each containing
-R intra-cluster rays:
+The downlink channel h ∈ ℂᴺ from an N-element ULA to a single-antenna UE is
 
-    h = ∑ᶜ ∑ᵣ √(Pᶜᵣ) · e^{jφᶜᵣ} · a(θᶜᵣ)
+    h = √N · Σ_p  g_p · a(φ_p),
 
-where
-    Pᶜᵣ   ray power (cluster power split equally across R rays)
-    φᶜᵣ   uniform random phase ∈ [0, 2π)
-    θᶜᵣ   azimuth angle of arrival (Laplacian intra-cluster spread)
-    a(θ)  ULA steering vector (see codebook.py)
+with one direct path (p = 0) and C single-bounce clusters of R rays each.
 
-Cluster count is Poisson-drawn with mean NUM_CLUSTERS.
-Cluster mean angles are drawn uniformly from [-π/2, π/2].
-Cluster powers follow exponential power delay profile with the RMS delay spread.
-Path loss uses the 3GPP floating-intercept model (Table 7.4.1-1, NLOS UMi).
+* Direct path: departure angle φ₀ is the true geometric angle from the BS to
+  the UE.  Its power follows the 3GPP TR 38.901 UMi-Street-Canyon LOS
+  path-loss model when the episode is LOS (probability P_LOS(d) from
+  Table 7.4.2-1), otherwise the NLOS model.  When LOS, a two-state Markov
+  blockage process attenuates it by BLOCK_LOSS_DB.
+* Clusters: C scatterers are placed uniformly in the area at the start of each
+  episode and stay fixed.  The BS-side departure angle of cluster c is the
+  angle from the BS to its scatterer (so it does not move with the UE); its
+  power follows the NLOS path-loss model evaluated at the BS→scatterer→UE
+  path length plus a per-cluster excess loss.  Intra-cluster ray offsets are
+  Laplacian with the 3GPP UMi cluster ASD and fixed for the episode.
+* Small-scale fading: each ray carries a phase that is advanced every slot
+  by 2π/λ · (Δp · u_r), where Δp is the UE displacement and u_r a fixed
+  arrival direction at the UE (isotropic scattering).  The direct-path phase
+  follows its exact path length.  This gives Doppler-consistent fast fading.
+* Large-scale shadowing is drawn once per episode.
 
-References
-──────────
-• 3GPP TR 38.901 v17.0.0 — "Study on channel model for frequencies from 0.5
-  to 100 GHz", Section 7.4 (Table 7.4.1-1, UMi-Street Canyon NLOS).
-• Akdeniz et al., "Millimeter Wave Channel Modeling and Cellular Capacity
-  Evaluation", IEEE JSAC 2014.  https://arxiv.org/pdf/1312.4921
+This is a geometry-based stochastic model with 3GPP TR 38.901 parameters,
+not a full implementation of the 38.901 procedure.
 """
 
 import numpy as np
 
-from src.utils.codebook import steering_vector
+import config as _cfg
+
+
+def steering_matrix(angles: np.ndarray, n_antennas: int) -> np.ndarray:
+    """Unit-norm ULA steering vectors (λ/2 spacing) as columns, shape (N, P)."""
+    n = np.arange(n_antennas)[:, None]
+    return np.exp(1j * np.pi * n * np.sin(angles)[None, :]) / np.sqrt(n_antennas)
+
+
+def pl_los_db(d3d: float, fc_ghz: float) -> float:
+    return 32.4 + 21.0 * np.log10(d3d) + 20.0 * np.log10(fc_ghz)
+
+
+def pl_nlos_db(d3d: float, fc_ghz: float, h_ut: float = 1.5) -> float:
+    nlos = 22.4 + 35.3 * np.log10(d3d) + 21.3 * np.log10(fc_ghz) - 0.3 * (h_ut - 1.5)
+    return max(nlos, pl_los_db(d3d, fc_ghz))
+
+
+def p_los_umi(d2d: float) -> float:
+    """3GPP TR 38.901 Table 7.4.2-1, UMi-Street-Canyon LOS probability."""
+    if d2d <= 18.0:
+        return 1.0
+    return 18.0 / d2d + np.exp(-d2d / 36.0) * (1.0 - 18.0 / d2d)
 
 
 class MmWaveChannel:
     """
-    Single-link mmWave channel from a fixed BS to a mobile UE.
-
-    The channel is regenerated each time step via ``update(ue_position)``,
-    which calls ``generate_channel`` internally.  The returned channel vector
-    can be used by the environment to compute beam gains and SINR.
+    Args:
+        cfgp: config proxy exposing the attributes of ``config.py``.
+        seed: RNG seed (episode-level randomness is drawn in ``reset``).
     """
 
-    def __init__(
-        self,
-        n_antennas: int,
-        carrier_freq_hz: float,
-        bandwidth_hz: float,
-        tx_power_dbm: float,
-        noise_figure_db: float,
-        pl_intercept_db: float,
-        pl_exponent: float,
-        shadow_std_db: float,
-        n_clusters: int,
-        rays_per_cluster: int,
-        az_spread_deg: float,
-        rms_delay_spread_s: float,
-        bs_position: tuple[float, float],
-        seed: int | None = None,
-    ) -> None:
-        self.n_antennas         = n_antennas
-        self.carrier_freq_hz    = carrier_freq_hz
-        self.bandwidth_hz       = bandwidth_hz
-        self.tx_power_dbm       = tx_power_dbm
-        self.noise_figure_db    = noise_figure_db
-        self.pl_intercept_db    = pl_intercept_db
-        self.pl_exponent        = pl_exponent
-        self.shadow_std_db      = shadow_std_db
-        self.n_clusters_mean    = n_clusters
-        self.rays_per_cluster   = rays_per_cluster
-        self.az_spread_rad      = np.deg2rad(az_spread_deg)
-        self.rms_delay_spread   = rms_delay_spread_s
-        self.bs_position        = np.array(bs_position, dtype=float)
-        self.wavelength         = 3e8 / carrier_freq_hz
-        self.d_over_lambda      = 0.5  # λ/2 element spacing
-
+    def __init__(self, cfgp=_cfg, seed: int | None = None) -> None:
+        self.c = cfgp
+        self.N = cfgp.NUM_ANTENNAS
+        self.fc_ghz = cfgp.CARRIER_FREQ_HZ / 1e9
+        self.lam = 3e8 / cfgp.CARRIER_FREQ_HZ
+        self.bs = np.array(cfgp.BS_POSITION, dtype=float)
+        self.dh = cfgp.BS_HEIGHT_M - cfgp.UE_HEIGHT_M
         self.rng = np.random.default_rng(seed)
+        self.dt = cfgp.SIM_TIMESTEP_S
 
-        # Persistent shadow fading term (refreshed per episode)
-        self._shadow_db: float = 0.0
-        # Cached channel vector (updated each step)
-        self._h: np.ndarray = np.zeros(n_antennas, dtype=complex)
+        self.blocked = False
+        self.los = True
+        self._h = np.zeros(self.N, dtype=complex)
 
-    # ─── Public API ───────────────────────────────────────────────────────────
+    # ─── helpers ──────────────────────────────────────────────────────────────
 
-    def reset(self) -> None:
-        """Resample the shadow fading term (call at episode start)."""
-        self._shadow_db = float(self.rng.normal(0.0, self.shadow_std_db))
+    def _angle_from_bs(self, p: np.ndarray) -> float:
+        d = p - self.bs
+        return float(np.arctan2(d[1], max(d[0], 1e-3)))
 
-    def update(self, ue_position: tuple[float, float]) -> np.ndarray:
-        """
-        Generate a new channel realisation for the given UE position.
+    def _d3d(self, d2d: float) -> float:
+        return float(np.sqrt(d2d ** 2 + self.dh ** 2))
 
-        Args:
-            ue_position: (x, y) UE coordinates in metres.
+    def noise_power_dbm(self) -> float:
+        return -174.0 + 10.0 * np.log10(self.c.BANDWIDTH_HZ) + self.c.NOISE_FIGURE_DB
 
-        Returns:
-            Complex channel vector h of shape (N,).
-        """
-        self._h = self._generate_channel(np.array(ue_position, dtype=float))
-        return self._h.copy()
+    # ─── episode / slot API ───────────────────────────────────────────────────
+
+    def reset(self, ue_pos) -> np.ndarray:
+        c, rng = self.c, self.rng
+        ue_pos = np.asarray(ue_pos, dtype=float)
+        d0 = float(np.linalg.norm(ue_pos - self.bs))
+
+        self.los = bool(rng.random() < p_los_umi(d0))
+        self.blocked = False
+        self.shadow_db = float(rng.normal(
+            0.0, c.SHADOW_STD_LOS_DB if self.los else c.SHADOW_STD_NLOS_DB))
+
+        C, R = c.NUM_CLUSTERS, c.RAYS_PER_CLUSTER
+        self.scat = rng.uniform([10.0, 0.0], [c.AREA_X_M, c.AREA_Y_M], size=(C, 2))
+        self.cl_angle = np.array([self._angle_from_bs(s) for s in self.scat])
+        self.cl_extra_db = rng.uniform(*c.CLUSTER_EXTRA_LOSS_DB, size=C)
+        asd = np.deg2rad(c.CLUSTER_ASD_DEG)
+        self.ray_off = rng.laplace(0.0, asd / np.sqrt(2.0), size=(C, R))
+        psi = rng.uniform(0.0, 2 * np.pi, size=(C, R))
+        self.ray_u = np.stack([np.cos(psi), np.sin(psi)], axis=-1)   # arrival dir. at UE
+        self.ray_phase = rng.uniform(0.0, 2 * np.pi, size=(C, R))
+        self.direct_phase0 = rng.uniform(0.0, 2 * np.pi)
+
+        self._prev_pos = ue_pos.copy()
+        return self._build(ue_pos)
+
+    def step(self, ue_pos, speed: float) -> np.ndarray:
+        c, rng = self.c, self.rng
+        ue_pos = np.asarray(ue_pos, dtype=float)
+
+        # Blockage process (only meaningful for an LOS direct path)
+        lam_b = c.BLOCK_RATE_BASE + c.BLOCK_RATE_PER_MPS * speed
+        if self.blocked:
+            if rng.random() < 1.0 - np.exp(-self.dt / c.BLOCK_MEAN_DUR_S):
+                self.blocked = False
+        elif rng.random() < 1.0 - np.exp(-lam_b * self.dt):
+            self.blocked = True
+
+        # Doppler phase rotation of the scattered rays
+        dp = ue_pos - self._prev_pos
+        self.ray_phase += 2 * np.pi / self.lam * (self.ray_u @ dp)
+        self._prev_pos = ue_pos.copy()
+        return self._build(ue_pos)
+
+    def _build(self, ue_pos: np.ndarray) -> np.ndarray:
+        c = self.c
+        d2d = max(float(np.linalg.norm(ue_pos - self.bs)), 1.0)
+        d3d = self._d3d(d2d)
+
+        # Direct path
+        if self.los:
+            pl0 = pl_los_db(d3d, self.fc_ghz) + (c.BLOCK_LOSS_DB if self.blocked else 0.0)
+        else:
+            pl0 = pl_nlos_db(d3d, self.fc_ghz)
+        pl0 += self.shadow_db
+        g0 = 10 ** (-pl0 / 20.0) * np.exp(1j * (self.direct_phase0 - 2 * np.pi * d3d / self.lam))
+        phi0 = self._angle_from_bs(ue_pos)
+
+        # Clusters
+        L = (np.linalg.norm(self.scat - self.bs, axis=1)
+             + np.linalg.norm(self.scat - ue_pos, axis=1))
+        d3 = np.sqrt(L ** 2 + self.dh ** 2)
+        lf = np.log10(self.fc_ghz)
+        pl_c = np.maximum(22.4 + 35.3 * np.log10(d3) + 21.3 * lf,
+                          32.4 + 21.0 * np.log10(d3) + 20.0 * lf)
+        pl_c += self.cl_extra_db + self.shadow_db
+        amp_c = 10 ** (-pl_c / 20.0) / np.sqrt(c.RAYS_PER_CLUSTER)
+        g_r = amp_c[:, None] * np.exp(1j * self.ray_phase)
+        phi_r = np.clip(self.cl_angle[:, None] + self.ray_off, -np.pi / 2 + 1e-3, np.pi / 2 - 1e-3)
+
+        angles = np.concatenate([[phi0], phi_r.ravel()])
+        gains = np.concatenate([[g0], g_r.ravel()])
+        self._h = np.sqrt(self.N) * steering_matrix(angles, self.N) @ gains
+        self.direct_angle = phi0
+        return self._h
 
     @property
     def channel(self) -> np.ndarray:
-        """Most recent channel vector (read-only copy)."""
-        return self._h.copy()
-
-    def path_loss_db(self, distance_m: float) -> float:
-        """
-        Floating-intercept path-loss model (3GPP TR 38.901, NLOS UMi):
-            PL(d) = A + B·10·log₁₀(d) + χ_σ  [dB]
-
-        where χ_σ is log-normal shadow fading (reused within an episode).
-        """
-        d = max(distance_m, 1.0)
-        return (
-            self.pl_intercept_db
-            + 10.0 * self.pl_exponent * np.log10(d)
-            + self._shadow_db
-        )
-
-    def noise_power_dbm(self) -> float:
-        """Receiver noise power = kTB + NF  [dBm]."""
-        thermal_dbm = -174.0 + 10.0 * np.log10(self.bandwidth_hz)
-        return thermal_dbm + self.noise_figure_db
-
-    # ─── Internal channel generation ──────────────────────────────────────────
-
-    def _generate_channel(self, ue_pos: np.ndarray) -> np.ndarray:
-        """
-        Realise the clustered channel vector h ∈ ℂᴺ.
-
-        Cluster count is Poisson-drawn; cluster mean angles are uniform on
-        (-π/2, π/2); intra-cluster ray angles follow a Laplacian distribution
-        with scale = az_spread / √2 (matching the RMS angular spread definition).
-        Cluster powers decay exponentially with their delay index to mimic the
-        3GPP exponential power delay profile.
-        """
-        distance = float(np.linalg.norm(ue_pos - self.bs_position))
-        pl_db    = self.path_loss_db(distance)
-        pl_lin   = 10.0 ** (-pl_db / 10.0)
-
-        # Number of clusters (minimum 1)
-        n_clusters = max(1, self.rng.poisson(self.n_clusters_mean))
-
-        h = np.zeros(self.n_antennas, dtype=complex)
-        total_power = 0.0
-
-        for c in range(n_clusters):
-            # Exponential cluster power: Pᶜ ∝ exp(−c · T_rms)
-            # (use index c as a proxy for delay — clusters are ordered by power)
-            cluster_delay_norm = c / max(n_clusters - 1, 1)
-            cluster_power = np.exp(-cluster_delay_norm * 3.0)  # decay factor 3 → ~5% at last cluster
-
-            # Cluster mean azimuth angle (uniform field-of-view)
-            az_cluster_mean = self.rng.uniform(-np.pi / 2, np.pi / 2)
-
-            for _ in range(self.rays_per_cluster):
-                # Intra-cluster angle: Laplacian spread (σ = az_spread_rad / √2)
-                az = az_cluster_mean + self.rng.laplace(
-                    0.0, self.az_spread_rad / np.sqrt(2)
-                )
-                az = float(np.clip(az, -np.pi / 2, np.pi / 2))
-
-                # Random initial phase
-                phase = self.rng.uniform(0.0, 2.0 * np.pi)
-
-                # Steering vector for this ray
-                a = steering_vector(az, self.n_antennas, self.d_over_lambda)
-
-                # Ray contribution (equal power split across R rays per cluster)
-                ray_amp = np.sqrt(cluster_power / self.rays_per_cluster)
-                h += ray_amp * np.exp(1j * phase) * a
-
-                total_power += cluster_power / self.rays_per_cluster
-
-        # Normalise channel so that E[‖h‖²] = N, then apply path loss
-        if total_power > 0:
-            h *= np.sqrt(self.n_antennas / total_power)
-        h *= np.sqrt(pl_lin)
-
-        return h
+        return self._h

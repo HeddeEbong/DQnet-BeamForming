@@ -99,6 +99,8 @@ class GaussMarkovMobility:
 
         self.velocity  = float(abs(self.rng.normal(self.mean_velocity, self.sigma_velocity)))
         self.direction = float(self.rng.uniform(0.0, 2.0 * np.pi))
+        # Mean heading = initial heading, so the UE keeps a persistent course
+        self.mean_direction = self.direction
         return tuple(self.position)
 
     def step(self) -> tuple[float, float]:
@@ -118,10 +120,11 @@ class GaussMarkovMobility:
         )
         self.velocity = max(v_new, 0.0)
 
-        # Direction update (wrap to [0, 2π))
+        # Direction update: mean reversion on the wrapped angle difference
+        d_theta = (self.mean_direction - self.direction + np.pi) % (2.0 * np.pi) - np.pi
         theta_new = (
-            self.alpha * self.direction
-            + (1.0 - self.alpha) * self.mean_direction
+            self.direction
+            + (1.0 - self.alpha) * d_theta
             + alpha_sq_complement * self.sigma_direction * self.rng.standard_normal()
         )
         self.direction = float(theta_new % (2.0 * np.pi))
@@ -132,7 +135,11 @@ class GaussMarkovMobility:
         new_pos = self.position + np.array([dx, dy])
 
         # Soft boundary reflection
-        new_pos, self.direction = self._reflect(new_pos, self.direction)
+        reflected_pos, new_dir = self._reflect(new_pos, self.direction)
+        if new_dir != self.direction:
+            # After a wall reflection, the UE adopts the reflected course
+            self.mean_direction = new_dir
+        new_pos, self.direction = reflected_pos, new_dir
         self.position = new_pos
 
         return tuple(self.position)
